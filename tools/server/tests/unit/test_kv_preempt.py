@@ -151,7 +151,7 @@ def test_kv_preempt_does_not_starve_a_request():
         while time.time() < t_end:
             res = server.make_request("POST", "/completion", {"prompt": f"{k} " + "the cat sat on a mat " * 5, "n_predict": 60})
             assert res.status_code == 200
-   n_done[k] += 1
+            n_done[k] += 1
 
     threads = [threading.Thread(target=short, args=(k,)) for k in range(3)]
     for t in threads:
@@ -166,6 +166,7 @@ def test_kv_preempt_does_not_starve_a_request():
         t.join()
     assert get_preempt_metrics()["kv_preemptions_total"] > 0
     assert n_overtaken
+    # count the requests that end first instead of the seconds, which depend on the load of the machine
     assert max(n_overtaken) <= 2 * N_SLOTS
 
 
@@ -189,5 +190,4 @@ def test_kv_preempt_timings():
     for line in server.make_request("GET", "/metrics").body.splitlines():
         if line.startswith("llamacpp:prompt_tokens_total "):
             assert float(line.split(" ", 1)[1]) == n_prompt
-
 
