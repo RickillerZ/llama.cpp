@@ -1811,21 +1811,45 @@ static void ggml_compute_forward_mul_mat_id(
             }
         }
 #else
-        for (int64_t i13 = 0; i13 < ne13; ++i13) {
-            for (int64_t i12 = 0; i12 < ne12; ++i12) {
-                for (int64_t i11 = 0; i11 < ne11; ++i11) {
-                    if (ne11 == n_ids && *(const int32_t *) ((const char *) ids->data + i12*ids->nb[1] + i11*ids->nb[0]) == -1) {
-                        continue;
-                    }
-                    size_t bs = ggml_blck_size(vec_dot_type);
-                    int64_t ne10_block_start = (ith * ne10/bs) / nth;
-                    int64_t ne10_block_end   = ((ith + 1) * ne10/bs) / nth;
-                    const void * src1_row  = (const char *) src1->data + i13*nb13 + i12*nb12 + i11*nb11 + ne10_block_start*bs*nb10;
-                    void       * wdata_row =                    wdata  + i13*nbw3 + i12*nbw2 + i11*nbw1 + ne10_block_start*nbw0;
-                    if (src1->type == GGML_TYPE_BF16) {
-                        ggml_cpu_bf16_to_vec_dot_type((const ggml_bf16_t *) src1_row, wdata_row, (ne10_block_end - ne10_block_start) * bs, vec_dot_type);
-                    } else {
-                        from_float((const float *) src1_row, wdata_row, (ne10_block_end - ne10_block_start) * bs);
+        const size_t  bs               = ggml_blck_size(vec_dot_type);
+        const int64_t ne10_block_start = (ith * ne10 / bs) / nth;
+        const int64_t ne10_block_end   = ((ith + 1) * ne10 / bs) / nth;
+        const int64_t ne10_block_size  = (ne10_block_end - ne10_block_start) * bs;
+
+        if (ne10_block_size > 0) {
+            const size_t src1_base_offset  = ne10_block_start * bs * nb10;
+            const size_t wdata_base_offset = ne10_block_start * nbw0;
+            const bool   has_padding_check = (ne11 == n_ids);
+            const bool   is_ids_contiguous = (ids->nb[0] == sizeof(int32_t));
+            const bool   is_bf16           = (src1->type == GGML_TYPE_BF16);
+
+            for (int64_t i13 = 0; i13 < ne13; ++i13) {
+                const char * src1_i13  = (const char *) src1->data + i13 * nb13 + src1_base_offset;
+                char       * wdata_i13 = (char *)       wdata      + i13 * nbw3 + wdata_base_offset;
+
+                for (int64_t i12 = 0; i12 < ne12; ++i12) {
+                    const char * src1_i12  = src1_i13  + i12 * nb12;
+                    char       * wdata_i12 = wdata_i13 + i12 * nbw2;
+                    const char * ids_row   = (const char *) ids->data + i12 * ids->nb[1];
+
+                    for (int64_t i11 = 0; i11 < ne11; ++i11) {
+                        if (has_padding_check) {
+                            const int32_t id = is_ids_contiguous
+                                ? ((const int32_t *) ids_row)[i11]
+                                : *(const int32_t *) (ids_row + i11 * ids->nb[0]);
+                            if (id == -1) {
+                                continue;
+                            }
+                        }
+
+                        const void * src1_row  = src1_i12  + i11 * nb11;
+                        void       * wdata_row = wdata_i12 + i11 * nbw1;
+
+                        if (is_bf16) {
+                            ggml_cpu_bf16_to_vec_dot_type((const ggml_bf16_t *) src1_row, wdata_row, ne10_block_size, vec_dot_type);
+                        } else {
+                            from_float((const float *) src1_row, wdata_row, ne10_block_size);
+                        }
                     }
                 }
             }
